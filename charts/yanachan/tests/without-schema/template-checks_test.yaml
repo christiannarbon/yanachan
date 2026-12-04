@@ -1,0 +1,59 @@
+# Run with --skip-schema-validation (make chart-test does). values.schema.json
+# refuses these values too, but the template checks are the ones every Helm
+# version runs, so each must hold without the schema.
+suite: template checks
+templates:
+  - deployment.yaml
+release:
+  name: yanachan
+  namespace: yanachan
+values:
+  - ../values/server.yaml
+tests:
+  - it: refuses more than one replica in local mode
+    values:
+      - ../values/local.yaml
+    set:
+      replicaCount: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: exactly one replica
+
+  - it: refuses a public URL with a path
+    set:
+      auth.publicURL: https://x.example/yana
+    asserts:
+      - failedTemplate:
+          errorPattern: must be scheme and host only, no path
+
+  - it: refuses an unknown mode
+    set:
+      auth.mode: both
+    asserts:
+      - failedTemplate:
+          errorPattern: auth.mode must be server or local, not "both"
+
+  - it: refuses a Redis URL with a password
+    values:
+      - ../../ci/external-redis-values.yaml
+    set:
+      auth.redis.url: redis://u:pw@h:6379
+    asserts:
+      - failedTemplate:
+          errorPattern: auth.redis.url must not contain a password
+
+  - it: refuses a Redis URL of another scheme
+    values:
+      - ../../ci/external-redis-values.yaml
+    set:
+      auth.redis.url: http://h
+    asserts:
+      - failedTemplate:
+          errorPattern: auth.redis.url must start with redis:// or rediss://
+
+  - it: refuses an unknown PVC retention policy for the bundled Valkey
+    set:
+      valkey.persistence.whenDeleted: Never
+    asserts:
+      - failedTemplate:
+          errorPattern: valkey.persistence.whenDeleted must be Retain or Delete
