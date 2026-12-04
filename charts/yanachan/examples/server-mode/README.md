@@ -6,7 +6,8 @@ through an Ingress (`ingress-values.yaml`) or a Gateway API HTTPRoute
 (`httproute-values.yaml`) and annotates it
 `yana-chan-4k/authenticated-by: github-sign-in`.
 
-Replace every `<placeholder>`, `your-org` and `yana.example.com` with your own values.
+Replace every `<placeholder>`, `your-org`, `your-gateway`, `your-gateway-namespace`
+and `yana.example.com` with your own values.
 Commands run from the repository root.
 
 ## One rule
@@ -68,7 +69,7 @@ The chart adds the route hosts and the `auth.publicURL` host to
 
    ```sh
    kubectl -n yana-chan-4k get ingress yanachan
-   kubectl -n <gateway-namespace> get gateway <your-gateway>
+   kubectl -n your-gateway-namespace get gateway your-gateway
    ```
 
 6. Open `https://yana.example.com` and sign in.
