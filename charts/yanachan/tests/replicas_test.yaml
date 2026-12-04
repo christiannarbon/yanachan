@@ -1,0 +1,63 @@
+suite: replicas
+templates:
+  - deployment.yaml
+  - pdb.yaml
+  - service.yaml
+release:
+  name: yanachan
+  namespace: yanachan
+values:
+  - values/server.yaml
+tests:
+  - it: renders a PodDisruptionBudget for several server-mode replicas
+    template: pdb.yaml
+    set:
+      replicaCount: 3
+      pdb.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: PodDisruptionBudget
+      - equal:
+          path: spec.maxUnavailable
+          value: 1
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: yanachan
+            app.kubernetes.io/instance: yanachan
+
+  - it: renders no PodDisruptionBudget for one server-mode replica
+    template: pdb.yaml
+    set:
+      replicaCount: 1
+      pdb.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders no PodDisruptionBudget in local mode
+    template: pdb.yaml
+    values:
+      - values/local.yaml
+    set:
+      pdb.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: selects on name and instance only
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: yanachan
+            app.kubernetes.io/instance: yanachan
+        template: deployment.yaml
+      - equal:
+          path: spec.selector
+          value:
+            app.kubernetes.io/name: yanachan
+            app.kubernetes.io/instance: yanachan
+        template: service.yaml
