@@ -156,6 +156,51 @@ worth reading.
 
 **Documentation.** `make docs-check`, the same command you can run locally.
 
+## The chart workflow
+
+`.github/workflows/chart.yml` runs on pull requests and pushes to `main` that
+touch `charts/`, the image, the backend or frontend, the install script, the
+Makefile or the workflow itself, and on demand. Same permissions and
+cancellation as `ci.yml`.
+
+| Job | What it proves |
+| --- | --- |
+| **Lint and unit tests** (Helm 3 and Helm 4) | the bare chart refuses to render; every `ci/` and example values file lints and renders; the helm-unittest suites in `charts/yanachan/tests/` pass |
+| **Kubernetes schemas** | every render of those files passes kubeconform, strict, on Kubernetes 1.35 and 1.37, with the Gateway API's HTTPRoute schema from the CRDs catalog |
+| **Chart README** | `charts/yanachan/README.md` is exactly what helm-docs generates from `values.yaml` and `README.md.gotmpl` |
+| **Install on kind** | the chart installs, passes `helm test`, upgrades and uninstalls with every `ci/` values file, each in its own Pod Security `restricted` namespace |
+
+**Unit tests.** One suite per concern: names, the pod hardening (the
+assertions the kustomize-era `manifests` job makes, carried over), replicas and
+the PodDisruptionBudget, the auth values and their validation, exposure and the
+NetworkPolicy, the enterprise values, the test hook, and the bundled Valkey.
+The chart never renders a Secret, and `extraEnv` cannot override the variables
+the chart owns, so both are tested too. `values.schema.json` refuses some
+values before any template runs, so `tests/without-schema/` runs a second time
+with `--skip-schema-validation`: the chart's own checks are what every Helm
+version runs, and each must hold without the schema.
+
+**Install on kind.** `scripts/chart-install-test.sh` takes one values file at a
+time. Server mode with the bundled Valkey, with an external Redis
+(`ci/valkey.yaml`, applied first), exposed behind an Ingress, and with the
+enterprise values; local mode plain and exposed. For each it checks over a
+port-forward that health answers, the frontend is embedded, `authMode` is the
+configured one, `/api/board` refuses an unauthenticated caller, and an unknown
+`Host` gets 403. In server mode also: the device flow answers 404, sign-in
+redirects to GitHub with the client ID and PKCE (never followed), `/api/ready`
+is 200, every replica is Ready, the app has no PVC, and no log holds the client
+secret or the Redis password. With `ci/server-values.yaml` it then scales the
+bundled Valkey to zero: both app pods go NotReady, `/api/health` stays 200 and
+`/api/ready` answers 503, nothing restarts for a minute, and the pods come back
+Ready with Valkey. kindnet, kind's default CNI, enforces NetworkPolicy, so it
+also proves a pod in another namespace cannot reach Valkey while a pod with the
+app's labels can. Local mode keeps its PVC after `helm uninstall`. The client
+ID and secret are placeholders; the session key and Redis password are
+generated per run and never written to disk. Nothing contacts GitHub.
+
+The script refuses any kube context that is not `kind-*` and requires
+`KUBECONFIG` to be set, so it cannot run against a real cluster by accident.
+
 ## Running the same checks locally
 
 ```sh
@@ -165,7 +210,17 @@ make build         # what the build job builds
 make k8s-validate  # renders and schema-checks both overlays
 make docker-build  # the image
 make valkey-up && make test-redis && make valkey-down   # the Redis/Valkey job
+make chart-lint    # the chart workflow's lint step, with your Helm
+make chart-test    # its unit tests (needs helm-unittest, see charts/TOOLS.md)
+make chart-schema  # its kubeconform step
+make chart-docs    # regenerates charts/yanachan/README.md
+make chart-install-test   # its kind job, on a throwaway cluster named yana-chart
 ```
+
+`make chart-install-test` builds the image as `yanachan:ci`, creates the kind
+cluster with a kubeconfig of its own in a temporary file, runs the install
+script, and deletes the cluster whether it passed or not. It never reads or
+writes `~/.kube/config`, and never touches another cluster.
 
 `make check` is the closest single command to what CI runs. It does not include
 `govulncheck` or the smoke tests; those are:
@@ -191,6 +246,7 @@ it meant last week.
 | QEMU | `docker/setup-qemu-action` `v4.4.0`, by commit SHA | workflow |
 | vitest | `5.0.5` | `frontend/package-lock.json` |
 | Actions | by commit SHA, version in a trailing comment | workflow |
+| Helm, helm-unittest, kubeconform, helm-docs, kind | see [`charts/TOOLS.md`](../../charts/TOOLS.md) | `chart.yml` and the Makefile's chart section |
 
 [Dependabot](../../.github/dependabot.yml) moves the action pins weekly, the
 Dockerfile's base image digests weekly, and the frontend packages monthly as one
@@ -214,6 +270,8 @@ run yourself:
 | Kubernetes manifests | [Kubernetes](troubleshooting/kubernetes.md) |
 | Container image | [Docker](../usage/docker.md) |
 | Documentation | the checker names the file and the link |
+| Chart: lint, unit tests, schemas, README | the failing `make chart-*` target, run locally |
+| Chart: install on kind | the script dumps `kubectl describe` and the logs of every pod in the failing namespace; then [Kubernetes](troubleshooting/kubernetes.md) |
 
 `govulncheck` failing usually means the toolchain pin has aged. Its output names
 the fixed-in version; bump `toolchain` in `backend/go.mod` and check the
