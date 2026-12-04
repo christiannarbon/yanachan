@@ -346,6 +346,73 @@ tunnel: k8s-tunnel ## Alias for k8s-tunnel
 .PHONY: tunnel-down
 tunnel-down: k8s-untunnel ## Alias for k8s-untunnel
 
+# ------------------------------------------------------------------ chart ---
+
+# Versions are pinned in charts/TOOLS.md; keep the two in step.
+CHART              := charts/yanachan
+CHART_K8S_VERSIONS := 1.35.11 1.37.3
+CHART_KIND_CLUSTER := yana-chart
+HELM_DOCS_VERSION  := v1.15.1
+# Values files complete on their own, and overlays rendered on top of server mode.
+CHART_ALONE    := $(wildcard $(CHART)/ci/*-values.yaml) $(CHART)/examples/production.yaml $(CHART)/examples/oauth2-proxy/yana-values.yaml
+CHART_OVERLAYS := $(filter-out $(CHART)/examples/production.yaml,$(wildcard $(CHART)/examples/*.yaml)) $(wildcard $(CHART)/examples/server-mode/*-values.yaml)
+CHART_SERVER   := -f $(CHART)/ci/server-values.yaml
+CRD_SCHEMAS    := https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
+
+# Helm 4's lint does not fail on the chart's own `fail` checks, so every file is
+# also rendered. helm lint cannot be given the Gateway API, so files that turn on
+# an HTTPRoute are only rendered, with it.
+GATEWAY_API  := --api-versions gateway.networking.k8s.io/v1
+CHART_NOLINT := $(CHART)/examples/server-mode/httproute-values.yaml
+
+.PHONY: chart-lint
+chart-lint: ## Lint the chart with every ci and example values file
+	@if helm template yanachan $(CHART) >/dev/null 2>&1; then \
+		echo "the bare chart rendered; server mode must refuse it without values" >&2; exit 1; fi
+	@echo "  bare chart refused"
+	@set -e; for f in $(CHART_ALONE) $(CHART_OVERLAYS); do \
+		base=""; case " $(CHART_OVERLAYS) " in *" $$f "*) base="$(CHART_SERVER)";; esac; \
+		case " $(CHART_NOLINT) " in *" $$f "*) ;; *) \
+			helm lint --strict $(CHART) $$base -f $$f >/dev/null || { helm lint --strict $(CHART) $$base -f $$f; exit 1; };; esac; \
+		helm template yanachan $(CHART) $$base -f $$f $(GATEWAY_API) >/dev/null; \
+		echo "  ok $$f$${base:+ (on server mode)}"; done
+
+.PHONY: chart-schema
+chart-schema: ## Schema-check every chart render against the oldest and newest tested Kubernetes
+	@set -eo pipefail; for v in $(CHART_K8S_VERSIONS); do \
+		for f in $(CHART_ALONE) $(CHART_OVERLAYS); do \
+			base=""; case " $(CHART_OVERLAYS) " in *" $$f "*) base="$(CHART_SERVER)";; esac; \
+			helm template yanachan $(CHART) $$base -f $$f $(GATEWAY_API) \
+				| kubeconform -strict -summary -kubernetes-version $$v \
+					-schema-location default -schema-location '$(CRD_SCHEMAS)' \
+				| sed "s|^|  $$v $$f: |"; \
+		done; done
+
+# The second run proves the template checks hold without values.schema.json,
+# which would otherwise refuse those values first.
+.PHONY: chart-test
+chart-test: ## Run the chart's helm-unittest suites
+	helm unittest $(CHART)
+	helm unittest $(CHART) --skip-schema-validation -f 'tests/without-schema/*_test.yaml'
+
+.PHONY: chart-docs
+chart-docs: ## Regenerate the chart README from values.yaml and README.md.gotmpl
+	@cd $(ROOT) && go run github.com/norwoodj/helm-docs/cmd/helm-docs@$(HELM_DOCS_VERSION) --chart-search-root charts
+
+# A disposable kind cluster with its own kubeconfig, so ~/.kube/config and every
+# other cluster are never touched. Deleted whether the test passes or not.
+.PHONY: chart-install-test
+chart-install-test: ## Install the chart on a throwaway kind cluster with every ci values file
+	@set -e; \
+	kc=$$(mktemp); \
+	trap 'kind delete cluster --name $(CHART_KIND_CLUSTER) >/dev/null 2>&1 || true; rm -f "$$kc"' EXIT; \
+	kind create cluster --name $(CHART_KIND_CLUSTER) --kubeconfig "$$kc" --wait 120s; \
+	docker build -f $(ROOT)/deploy/docker/Dockerfile \
+		--build-arg VERSION=ci --build-arg COMMIT=$(COMMIT) --build-arg BUILD_DATE=$(BUILD_DATE) \
+		-t yanachan:ci $(ROOT); \
+	kind load docker-image yanachan:ci --name $(CHART_KIND_CLUSTER); \
+	KUBECONFIG="$$kc" $(ROOT)/scripts/chart-install-test.sh $(wildcard $(CHART)/ci/*-values.yaml)
+
 # ----------------------------------------------------------------- valkey ---
 
 # A throwaway Valkey on loopback for server mode and the Redis tests. The
