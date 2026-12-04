@@ -1,0 +1,142 @@
+name: Chart
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "charts/**"
+      - "deploy/docker/**"
+      - "backend/**"
+      - "frontend/**"
+      - "scripts/chart-install-test.sh"
+      - "Makefile"
+      - ".github/workflows/chart.yml"
+  pull_request:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chart-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Versions and checksums as in charts/TOOLS.md; bump them together.
+env:
+  HELM_UNITTEST_VERSION: v1.3.0
+  HELM_UNITTEST_SHA256: 086174ce86e866266a70d1144764a8eac7dc04b9825141df09df0900773b040a
+  KUBECONFORM_VERSION: v0.8.0
+  KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+  HELM_4: v4.3.2
+
+jobs:
+  lint:
+    name: Lint and unit tests (Helm ${{ matrix.helm }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        helm: [v3.22.1, v4.3.2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ matrix.helm }}
+
+      # Also asserts the bare chart fails to render: server mode needs values.
+      - name: Lint every ci and example values file
+        run: make chart-lint
+
+      # Checked against a pinned sha256 and unpacked, rather than
+      # `helm plugin install`, which on Helm 4 only works with verification off.
+      - name: Install helm-unittest
+        run: |
+          set -euo pipefail
+          v=${HELM_UNITTEST_VERSION#v}
+          curl -sSfLo "$RUNNER_TEMP/untt.tgz" \
+            "https://github.com/helm-unittest/helm-unittest/releases/download/${HELM_UNITTEST_VERSION}/helm-unittest-linux-amd64-${v}.tgz"
+          echo "${HELM_UNITTEST_SHA256}  $RUNNER_TEMP/untt.tgz" | sha256sum -c
+          dir="$(helm env HELM_PLUGINS)/unittest"
+          mkdir -p "$dir"
+          tar xzf "$RUNNER_TEMP/untt.tgz" -C "$dir"
+
+      - name: Unit tests
+        run: make chart-test
+
+  schema:
+    name: Kubernetes schemas
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_4 }}
+      - name: Install kubeconform
+        run: |
+          set -euo pipefail
+          curl -sSfLo "$RUNNER_TEMP/kubeconform.tgz" \
+            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  $RUNNER_TEMP/kubeconform.tgz" | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar xzf "$RUNNER_TEMP/kubeconform.tgz" -C "$RUNNER_TEMP/bin" kubeconform
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # Every ci and example file, on the oldest and newest tested Kubernetes.
+      - name: Schema-check every render
+        run: make chart-schema
+
+  docs:
+    name: Chart README
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+      - name: Generate the README
+        run: make chart-docs
+      - name: The committed README is what helm-docs generates
+        run: |
+          git diff --exit-code charts/yanachan/README.md \
+            || { echo "::error::charts/yanachan/README.md is out of date; run make chart-docs and commit it"; exit 1; }
+
+  install:
+    name: Install on kind
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_4 }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # The same build as the CI image job, loaded under the tag the ci values
+      # files name, with pullPolicy Never.
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          push: false
+          load: true
+          tags: yanachan:ci
+          build-args: |
+            VERSION=ci
+            COMMIT=${{ github.sha }}
+            BUILD_DATE=1970-01-01T00:00:00Z
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: v0.33.0
+          cluster_name: yana-chart
+
+      - name: Install, test, upgrade and uninstall with every ci values file
+        run: |
+          set -euo pipefail
+          kind load docker-image yanachan:ci --name yana-chart
+          kind get kubeconfig --name yana-chart > "$RUNNER_TEMP/kubeconfig"
+          KUBECONFIG="$RUNNER_TEMP/kubeconfig" scripts/chart-install-test.sh charts/yanachan/ci/*-values.yaml

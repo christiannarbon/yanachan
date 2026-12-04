@@ -1,0 +1,6 @@
+# The least server mode needs. Everything else stays at the chart's defaults.
+auth:
+  mode: server
+  publicURL: http://localhost:19080
+  clientId: ci-placeholder-client-id
+  allowAnyUser: true

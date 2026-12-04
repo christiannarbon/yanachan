@@ -1,0 +1,20 @@
+# Local mode behind an Ingress, which the exposure gate allows only with a named
+# authenticating proxy, with the app's NetworkPolicy on.
+auth:
+  mode: local
+exposure:
+  authenticatedBy: ci
+ingress:
+  enabled: true
+  hosts:
+    - host: yana.ci.example
+networkPolicy:
+  enabled: true
+# The image built locally and loaded into kind; never pulled.
+image:
+  registry: ""
+  repository: yanachan
+  tag: ci
+  pullPolicy: Never
+persistence:
+  size: 128Mi

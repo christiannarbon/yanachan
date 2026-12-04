@@ -1,0 +1,315 @@
+suite: exposure
+templates:
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+  - httproute.yaml
+  - networkpolicy.yaml
+release:
+  name: yanachan
+  namespace: yanachan
+values:
+  - values/server.yaml
+# Tests that turn on an HTTPRoute give the Gateway API themselves: a test's
+# capabilities add to the suite's, so one set here could not be taken away.
+tests:
+  - it: exposes nothing in server mode by default
+    values:
+      - ../ci/server-values.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+        template: ingress.yaml
+      - hasDocuments: {count: 0}
+        template: httproute.yaml
+      - hasDocuments: {count: 0}
+        template: networkpolicy.yaml
+      - equal: {path: spec.type, value: ClusterIP}
+        template: service.yaml
+
+  - it: exposes nothing in local mode by default
+    values:
+      - ../ci/local-values.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+        template: ingress.yaml
+      - hasDocuments: {count: 0}
+        template: httproute.yaml
+      - hasDocuments: {count: 0}
+        template: networkpolicy.yaml
+      - equal: {path: spec.type, value: ClusterIP}
+        template: service.yaml
+
+  # Local mode: every way out needs a named authenticating proxy.
+  - it: refuses an Ingress in local mode without authenticatedBy
+    template: deployment.yaml
+    values: [values/local.yaml]
+    set:
+      ingress: {enabled: true, hosts: [{host: yana.example.com}]}
+    asserts:
+      - failedTemplate: {errorPattern: exposure.authenticatedBy}
+
+  - it: refuses a LoadBalancer in local mode without authenticatedBy
+    template: deployment.yaml
+    values: [values/local.yaml]
+    set:
+      service.type: LoadBalancer
+      allowedHosts: [yana.example.com]
+    asserts:
+      - failedTemplate: {errorPattern: exposure.authenticatedBy}
+
+  - it: refuses a NodePort in local mode without authenticatedBy
+    template: deployment.yaml
+    values: [values/local.yaml]
+    set:
+      service.type: NodePort
+      allowedHosts: [yana.example.com]
+    asserts:
+      - failedTemplate: {errorPattern: exposure.authenticatedBy}
+
+  - it: refuses an HTTPRoute in local mode without authenticatedBy
+    template: deployment.yaml
+    capabilities: {apiVersions: [gateway.networking.k8s.io/v1]}
+    values: [values/local.yaml]
+    set:
+      httpRoute: {enabled: true, parentRefs: [{name: gw}], hostnames: [yana.example.com]}
+    asserts:
+      - failedTemplate: {errorPattern: exposure.authenticatedBy}
+
+  - it: annotates a local-mode Ingress with the named proxy
+    template: ingress.yaml
+    values: [values/local.yaml]
+    set:
+      exposure.authenticatedBy: oauth2-proxy
+      ingress: {enabled: true, hosts: [{host: yana.example.com}]}
+    asserts:
+      - equal:
+          path: metadata.annotations["yana-chan-4k/authenticated-by"]
+          value: oauth2-proxy
+
+  - it: annotates a local-mode LoadBalancer with the named proxy
+    template: service.yaml
+    values: [values/local.yaml]
+    set:
+      exposure.authenticatedBy: oauth2-proxy
+      service.type: LoadBalancer
+      allowedHosts: [yana.example.com]
+    asserts:
+      - equal:
+          path: metadata.annotations["yana-chan-4k/authenticated-by"]
+          value: oauth2-proxy
+
+  - it: annotates a local-mode HTTPRoute with the named proxy
+    template: httproute.yaml
+    capabilities: {apiVersions: [gateway.networking.k8s.io/v1]}
+    values: [values/local.yaml]
+    set:
+      exposure.authenticatedBy: oauth2-proxy
+      httpRoute: {enabled: true, parentRefs: [{name: gw}], hostnames: [yana.example.com]}
+    asserts:
+      - equal:
+          path: metadata.annotations["yana-chan-4k/authenticated-by"]
+          value: oauth2-proxy
+
+  - it: refuses a local-mode exposure that answers to no host
+    template: deployment.yaml
+    values: [values/local.yaml]
+    set:
+      exposure.authenticatedBy: oauth2-proxy
+      service.type: LoadBalancer
+    asserts:
+      - failedTemplate: {errorPattern: answers to no host name}
+
+  # Server mode signs users in by itself.
+  - it: exposes server mode through an Ingress, annotated github-sign-in
+    template: ingress.yaml
+    set:
+      exposure.authenticatedBy: something-else
+      ingress: {enabled: true, hosts: [{host: yana.example.com}]}
+    asserts:
+      - hasDocuments: {count: 1}
+      - equal:
+          path: metadata.annotations["yana-chan-4k/authenticated-by"]
+          value: github-sign-in
+
+  - it: exposes server mode through a LoadBalancer, annotated github-sign-in
+    template: service.yaml
+    set:
+      exposure.authenticatedBy: something-else
+      service.type: LoadBalancer
+    asserts:
+      - equal: {path: spec.type, value: LoadBalancer}
+      - equal:
+          path: metadata.annotations["yana-chan-4k/authenticated-by"]
+          value: github-sign-in
+
+  - it: exposes server mode through a NodePort, annotated github-sign-in
+    template: service.yaml
+    set:
+      service.type: NodePort
+    asserts:
+      - equal: {path: spec.type, value: NodePort}
+      - equal:
+          path: metadata.annotations["yana-chan-4k/authenticated-by"]
+          value: github-sign-in
+
+  - it: exposes server mode through an HTTPRoute, annotated github-sign-in
+    template: httproute.yaml
+    capabilities: {apiVersions: [gateway.networking.k8s.io/v1]}
+    set:
+      exposure.authenticatedBy: something-else
+      httpRoute: {enabled: true, parentRefs: [{name: gw}], hostnames: [yana.example.com]}
+    asserts:
+      - hasDocuments: {count: 1}
+      - equal:
+          path: metadata.annotations["yana-chan-4k/authenticated-by"]
+          value: github-sign-in
+
+  - it: refuses an HTTPRoute without the Gateway API CRDs
+    template: httproute.yaml
+    set:
+      httpRoute: {enabled: true, parentRefs: [{name: gw}]}
+    asserts:
+      - failedTemplate: {errorPattern: Gateway API CRDs}
+
+  - it: refuses a wildcard host
+    template: deployment.yaml
+    set:
+      ingress: {enabled: true, hosts: [{host: "*.example.com"}]}
+    asserts:
+      - failedTemplate: {errorPattern: wildcard host}
+
+  # GHDASH_ALLOWED_HOSTS
+  - it: allows the public URL host with its port in server mode
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_ALLOWED_HOSTS")].value
+          value: localhost:19080
+
+  - it: allows the host of an https public URL
+    template: deployment.yaml
+    set:
+      auth.publicURL: https://yana.example.com
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_ALLOWED_HOSTS")].value
+          value: yana.example.com
+
+  - it: merges allowedHosts, ingress hosts and route hostnames without duplicates
+    template: deployment.yaml
+    capabilities: {apiVersions: [gateway.networking.k8s.io/v1]}
+    set:
+      auth.publicURL: https://yana.example.com
+      allowedHosts: [extra.example.com, yana.example.com]
+      ingress: {enabled: true, hosts: [{host: yana.example.com}, {host: in.example.com}]}
+      httpRoute: {enabled: true, parentRefs: [{name: gw}], hostnames: [route.example.com, in.example.com]}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_ALLOWED_HOSTS")].value
+          value: extra.example.com,yana.example.com,in.example.com,route.example.com
+
+  - it: leaves the public URL host out in local mode
+    template: deployment.yaml
+    values: [values/local.yaml]
+    set:
+      auth.publicURL: https://yana.example.com
+      exposure.authenticatedBy: oauth2-proxy
+      ingress: {enabled: true, hosts: [{host: in.example.com}]}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_ALLOWED_HOSTS")].value
+          value: in.example.com
+
+  - it: sets no allowed hosts in local mode when nothing is exposed
+    template: deployment.yaml
+    values: [values/local.yaml]
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_ALLOWED_HOSTS")]
+
+  # The app's NetworkPolicy
+  - it: passes extra ingress peers through verbatim after the namespace's pods
+    template: networkpolicy.yaml
+    set:
+      networkPolicy:
+        enabled: true
+        ingressFrom:
+          - ipBlock: {cidr: 35.191.0.0/16}
+          - namespaceSelector: {matchLabels: {team: edge}}
+    asserts:
+      - equal:
+          path: spec.ingress[0].from
+          value:
+            - podSelector: {}
+            - ipBlock: {cidr: 35.191.0.0/16}
+            - namespaceSelector: {matchLabels: {team: edge}}
+
+  - it: lets server mode reach only the bundled Valkey on 6379
+    template: networkpolicy.yaml
+    set:
+      networkPolicy.enabled: true
+      networkPolicy.egress.redis.port: 6378
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports: [{port: 6379, protocol: TCP}]
+            to:
+              - podSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: yanachan-valkey
+                    app.kubernetes.io/instance: yanachan
+      - notContains:
+          path: spec.egress
+          content:
+            ports: [{port: 6378, protocol: TCP}]
+
+  - it: lets server mode reach an external Redis anywhere on its port
+    template: networkpolicy.yaml
+    values: [../ci/external-redis-values.yaml]
+    set:
+      networkPolicy.enabled: true
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports: [{port: 6379, protocol: TCP}]
+
+  - it: narrows an external Redis to its port and peers
+    template: networkpolicy.yaml
+    values: [../ci/external-redis-values.yaml]
+    set:
+      networkPolicy.enabled: true
+      networkPolicy.egress.redis.port: 6378
+      networkPolicy.egress.redis.to: [{ipBlock: {cidr: 10.0.0.5/32}}]
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            ports: [{port: 6378, protocol: TCP}]
+            to: [{ipBlock: {cidr: 10.0.0.5/32}}]
+
+  - it: drops the Redis rule when it is turned off
+    template: networkpolicy.yaml
+    values: [../ci/external-redis-values.yaml]
+    set:
+      networkPolicy.enabled: true
+      networkPolicy.egress.redis.enabled: false
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+
+  - it: has no Redis rule in local mode
+    template: networkpolicy.yaml
+    values: [values/local.yaml]
+    set:
+      networkPolicy.enabled: true
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+      - notContains:
+          path: spec.egress
+          content:
+            ports: [{port: 6379, protocol: TCP}]

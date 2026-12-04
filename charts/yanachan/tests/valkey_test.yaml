@@ -1,0 +1,207 @@
+suite: valkey
+templates:
+  - deployment.yaml
+  - valkey-configmap.yaml
+  - valkey-networkpolicy.yaml
+  - valkey-service.yaml
+  - valkey-statefulset.yaml
+release:
+  name: yanachan
+  namespace: yanachan
+values:
+  - values/server.yaml
+tests:
+  - it: renders one of each Valkey object, named after the release
+    asserts:
+      - hasDocuments: {count: 1}
+        template: valkey-configmap.yaml
+      - equal: {path: metadata.name, value: yanachan-valkey}
+        template: valkey-configmap.yaml
+      - hasDocuments: {count: 1}
+        template: valkey-statefulset.yaml
+      - equal: {path: metadata.name, value: yanachan-valkey}
+        template: valkey-statefulset.yaml
+      - hasDocuments: {count: 1}
+        template: valkey-service.yaml
+      - equal: {path: metadata.name, value: yanachan-valkey}
+        template: valkey-service.yaml
+      - hasDocuments: {count: 1}
+        template: valkey-networkpolicy.yaml
+      - equal: {path: metadata.name, value: yanachan-valkey}
+        template: valkey-networkpolicy.yaml
+
+  - it: runs one Valkey with a 1Gi data volume
+    template: valkey-statefulset.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 1}
+      - equal: {path: 'spec.volumeClaimTemplates[0].metadata.name', value: data}
+      - equal: {path: 'spec.volumeClaimTemplates[0].spec.resources.requests.storage', value: 1Gi}
+
+  - it: points the app at the bundled Valkey with a required password
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REDIS_URL")].value
+          value: redis://yanachan-valkey:6379/0
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REDIS_PASSWORD")].valueFrom.secretKeyRef.optional
+          value: false
+
+  # Otherwise the app's Service would send dashboard traffic to Valkey.
+  - it: selects Valkey on its own name, not the app's
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels["app.kubernetes.io/name"]
+          value: yanachan-valkey
+        template: valkey-statefulset.yaml
+      - equal:
+          path: spec.template.metadata.labels["app.kubernetes.io/name"]
+          value: yanachan-valkey
+        template: valkey-statefulset.yaml
+      - equal:
+          path: spec.selector["app.kubernetes.io/name"]
+          value: yanachan-valkey
+        template: valkey-service.yaml
+
+  - it: admits only the app's pods on 6379, even with the app's policy off
+    template: valkey-networkpolicy.yaml
+    set:
+      networkPolicy.enabled: false
+    asserts:
+      - hasDocuments: {count: 1}
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - podSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: yanachan
+                      app.kubernetes.io/instance: yanachan
+              ports:
+                - port: 6379
+                  protocol: TCP
+      - equal: {path: spec.egress, value: []}
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+
+  - it: keeps the password out of the command line and the ConfigMap
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].args[0]
+          pattern: exec valkey-server /run/valkey/valkey.conf
+        template: valkey-statefulset.yaml
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[0]
+          pattern: (--requirepass| -a )
+        template: valkey-statefulset.yaml
+      - notMatchRegex:
+          path: data["valkey.conf"]
+          pattern: requirepass
+        template: valkey-configmap.yaml
+
+  - it: hardens the Valkey pod
+    template: valkey-statefulset.yaml
+    asserts:
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal: {path: spec.template.spec.securityContext.seccompProfile.type, value: RuntimeDefault}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: 'spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}
+      - equal: {path: 'spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation', value: false}
+      - contains:
+          path: spec.template.spec.containers[0].securityContext.capabilities.drop
+          content: ALL
+
+  - it: keeps the append-only file by default
+    template: valkey-configmap.yaml
+    asserts:
+      - matchRegex: {path: 'data["valkey.conf"]', pattern: appendonly yes}
+
+  - it: runs on an emptyDir without the AOF when persistence is off
+    set:
+      valkey.persistence.enabled: false
+    asserts:
+      - notExists: {path: spec.volumeClaimTemplates}
+        template: valkey-statefulset.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: data, emptyDir: {}}
+        template: valkey-statefulset.yaml
+      - matchRegex: {path: 'data["valkey.conf"]', pattern: appendonly no}
+        template: valkey-configmap.yaml
+
+  - it: renders no Valkey in local mode
+    values: [values/local.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+        template: valkey-configmap.yaml
+      - hasDocuments: {count: 0}
+        template: valkey-networkpolicy.yaml
+      - hasDocuments: {count: 0}
+        template: valkey-service.yaml
+      - hasDocuments: {count: 0}
+        template: valkey-statefulset.yaml
+
+  - it: renders no Valkey in local mode even with valkey.enabled
+    values: [values/local.yaml]
+    set:
+      valkey.enabled: true
+    asserts:
+      - hasDocuments: {count: 0}
+        template: valkey-configmap.yaml
+      - hasDocuments: {count: 0}
+        template: valkey-networkpolicy.yaml
+      - hasDocuments: {count: 0}
+        template: valkey-service.yaml
+      - hasDocuments: {count: 0}
+        template: valkey-statefulset.yaml
+
+  - it: refuses an external Redis URL next to the bundled Valkey
+    template: deployment.yaml
+    set:
+      auth.redis.url: redis://elsewhere:6379/0
+    asserts:
+      - failedTemplate:
+          errorPattern: valkey.enabled=true[\s\S]*auth.redis.url
+
+  - it: refuses a Redis CA with the bundled Valkey
+    template: deployment.yaml
+    set:
+      auth.redis.caConfigMap: redis-ca
+    asserts:
+      - failedTemplate:
+          errorPattern: bundled Valkey does not use TLS
+
+  - it: renders no Valkey with an external Redis, and lets the password be optional
+    values: [../ci/external-redis-values.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+        template: valkey-statefulset.yaml
+      - hasDocuments: {count: 0}
+        template: valkey-service.yaml
+      - hasDocuments: {count: 0}
+        template: valkey-configmap.yaml
+      - hasDocuments: {count: 0}
+        template: valkey-networkpolicy.yaml
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REDIS_URL")].value
+          value: redis://valkey:6379/0
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REDIS_PASSWORD")].valueFrom.secretKeyRef.optional
+          value: true
+        template: deployment.yaml
+      - notExists:
+          path: spec.template.spec.initContainers
+        template: deployment.yaml
+
+  - it: pulls Valkey through a mirror
+    set:
+      global.imageRegistry: mirror.example
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^mirror\.example/valkey/valkey
+        template: valkey-statefulset.yaml
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].image
+          pattern: ^mirror\.example/valkey/valkey
+        template: deployment.yaml

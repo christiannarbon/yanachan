@@ -1,2 +1,10 @@
 auth:
   mode: local
+# The image built locally and loaded into kind; never pulled.
+image:
+  registry: ""
+  repository: yanachan
+  tag: ci
+  pullPolicy: Never
+persistence:
+  size: 128Mi

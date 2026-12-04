@@ -1,5 +1,20 @@
+# Server mode with the bundled Valkey: two stateless pods sharing one Valkey.
 auth:
   mode: server
   publicURL: http://localhost:19080
   clientId: ci-placeholder-client-id
   allowAnyUser: true
+replicaCount: 2
+pdb:
+  enabled: true
+valkey:
+  persistence:
+    size: 128Mi
+# The image built locally and loaded into kind; never pulled.
+image:
+  registry: ""
+  repository: yanachan
+  tag: ci
+  pullPolicy: Never
+persistence:
+  size: 128Mi
