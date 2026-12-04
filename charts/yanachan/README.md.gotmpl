@@ -1,0 +1,59 @@
+{{ template "chart.header" . }}
+
+{{ template "chart.badgesSection" . }}
+
+Yana-chan 4K is a pull request dashboard for GitHub: the pull requests waiting
+on you, the ones you opened, and the week's activity, for every repository your
+GitHub account can see. This chart runs it on Kubernetes, hardened for a Pod
+Security `restricted` namespace.
+
+## Auth modes
+
+- **server** (the default). Every user signs in with GitHub and sees what their
+  own account can see. Sessions and settings live in the chart's bundled Valkey,
+  or in a Redis/Valkey you point it at, so the app pods are stateless and can
+  run as several replicas.
+- **local**. One stored GitHub token and no login, kept on a PVC. It is never
+  exposed without an authenticating proxy in front: the chart refuses an
+  Ingress, an HTTPRoute or a non-ClusterIP Service until
+  `exposure.authenticatedBy` names one.
+
+See [the security model](../../docs/tech/architecture/security.md) and
+[GitHub OAuth App or GitHub App](../../docs/usage/github-app.md).
+
+**Prerequisites:** an OAuth App (or a GitHub App) whose callback URL is your
+public URL plus `/api/auth/callback`. Nothing for Redis: the chart runs its own
+Valkey unless `valkey.enabled=false` (see
+[The bundled Valkey](../../docs/usage/bundled-valkey.md)).
+
+## Install
+
+The chart never creates the Secret. Create it first:
+
+```sh
+kubectl create namespace yanachan
+kubectl -n yanachan create secret generic yanachan \
+  --from-literal=github-client-secret=<client-secret> \
+  --from-literal=session-keys="$(head -c32 /dev/urandom | base64)" \
+  --from-literal=redis-password="$(head -c24 /dev/urandom | base64 | tr -d '/+=')"
+```
+
+Then install:
+
+```sh
+helm install yanachan oci://ghcr.io/christiannarbon/charts/yanachan \
+  --version {{ template "chart.version" . }} -n yanachan \
+  --set auth.publicURL=https://<host> \
+  --set auth.clientId=<client-id> \
+  --set 'auth.allowedOrgs[0]=<org>'
+```
+
+Worked values files for production, an internal registry mirror, an egress
+proxy, OpenShift, External Secrets and GitHub Enterprise Server are in
+[`examples/`](examples/), with routes in
+[`examples/server-mode/`](examples/server-mode/README.md). The values are
+checked against `values.schema.json`, so a misspelt key fails the install.
+
+{{ template "chart.requirementsSection" . }}
+
+{{ template "chart.valuesSection" . }}
