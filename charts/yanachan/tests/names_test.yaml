@@ -1,0 +1,126 @@
+suite: names
+templates:
+  - deployment.yaml
+  - service.yaml
+  - serviceaccount.yaml
+  - pvc.yaml
+release:
+  name: yanachan
+  namespace: yanachan
+values:
+  - values/server.yaml
+tests:
+  - it: names the Deployment, Service and ServiceAccount after the release
+    asserts:
+      - equal:
+          path: metadata.name
+          value: yanachan
+        template: deployment.yaml
+      - equal:
+          path: metadata.name
+          value: yanachan
+        template: service.yaml
+      - equal:
+          path: metadata.name
+          value: yanachan
+        template: serviceaccount.yaml
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: yanachan
+        template: deployment.yaml
+
+  - it: reads the server-mode keys from the Secret named after the release
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GITHUB_CLIENT_SECRET")].valueFrom.secretKeyRef
+          value: {name: yanachan, key: github-client-secret}
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_SESSION_KEYS")].valueFrom.secretKeyRef
+          value: {name: yanachan, key: session-keys}
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REDIS_PASSWORD")].valueFrom.secretKeyRef.name
+          value: yanachan
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REDIS_PASSWORD")].valueFrom.secretKeyRef.key
+          value: redis-password
+
+  - it: reads the local-mode keys from the Secret named after the release
+    template: deployment.yaml
+    values:
+      - values/local.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GH_TOKEN")].valueFrom.secretKeyRef
+          value: {name: yanachan, key: gh-token, optional: true}
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GITHUB_CLIENT_ID")].valueFrom.secretKeyRef
+          value: {name: yanachan, key: github-client-id, optional: true}
+
+  - it: gives local mode a PVC named after the release
+    values:
+      - values/local.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+        template: pvc.yaml
+      - equal:
+          path: metadata.name
+          value: yanachan-state
+        template: pvc.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: state
+            persistentVolumeClaim:
+              claimName: yanachan-state
+        template: deployment.yaml
+
+  - it: gives server mode no PVC and no persistentVolumeClaim volume
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: pvc.yaml
+      - notExists:
+          path: spec.template.spec.volumes[?(@.persistentVolumeClaim)]
+        template: deployment.yaml
+
+  - it: prefixes the names with another release's name
+    release:
+      name: other
+    values:
+      - values/local.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: other-yanachan
+        template: deployment.yaml
+      - equal:
+          path: metadata.name
+          value: other-yanachan
+        template: service.yaml
+      - equal:
+          path: metadata.name
+          value: other-yanachan-state
+        template: pvc.yaml
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GH_TOKEN")].valueFrom.secretKeyRef.name
+          value: other-yanachan
+        template: deployment.yaml
+
+  - it: uses an existing claim instead of rendering one
+    values:
+      - values/local.yaml
+    set:
+      persistence.existingClaim: mine
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: pvc.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: state
+            persistentVolumeClaim:
+              claimName: mine
+        template: deployment.yaml
