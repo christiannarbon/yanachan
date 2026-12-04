@@ -17,6 +17,15 @@
 {{- if and $exposed (not (include "yana.serverMode" .)) (not (include "yana.allowedHosts" .)) -}}
 {{- fail "local mode is exposed but answers to no host name, so it would refuse every request with 403: set allowedHosts to the name users open through the authenticating proxy" -}}
 {{- end -}}
+{{- $owned := list "GHDASH_ALLOW_GH_CLI" "GHDASH_ADDR" "GHDASH_STATE_DIR" "GHDASH_AUTH_MODE" -}}
+{{- if include "yana.serverMode" . -}}
+{{- $owned = concat $owned (list "GH_TOKEN" "GITHUB_TOKEN" "GHDASH_GITHUB_TOKEN") -}}
+{{- end -}}
+{{- range .Values.extraEnv -}}
+{{- if has .name $owned -}}
+{{- fail (printf "extraEnv must not set %s: the chart owns it (and server mode refuses to start with a GitHub token in the environment)" .name) -}}
+{{- end -}}
+{{- end -}}
 {{- if and (include "yana.valkey.enabled" .) (not (has .Values.valkey.persistence.whenDeleted (list "Retain" "Delete"))) -}}
 {{- fail (printf "valkey.persistence.whenDeleted must be Retain or Delete, not %q" .Values.valkey.persistence.whenDeleted) -}}
 {{- end -}}
