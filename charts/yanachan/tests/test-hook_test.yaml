@@ -1,0 +1,46 @@
+suite: test hook
+templates:
+  - tests/test-health.yaml
+release:
+  name: yanachan
+  namespace: yanachan
+values:
+  - values/server.yaml
+tests:
+  - it: is a helm test hook
+    asserts:
+      - isKind: {of: Pod}
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: test
+
+  - it: runs hardened, as non-root
+    asserts:
+      - equal: {path: spec.securityContext.runAsNonRoot, value: true}
+      - equal: {path: spec.automountServiceAccountToken, value: false}
+      - contains:
+          path: spec.containers[0].securityContext.capabilities.drop
+          content: ALL
+      - equal: {path: 'spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}
+
+  - it: asks for 32Mi of memory or less
+    asserts:
+      - matchRegex:
+          path: spec.containers[0].resources.requests.memory
+          pattern: ^([1-9]|[12][0-9]|3[0-2])Mi$
+      - matchRegex:
+          path: spec.containers[0].resources.limits.memory
+          pattern: ^([1-9]|[12][0-9]|3[0-2])Mi$
+
+  # The app's NetworkPolicy selects on these; carrying them would block the test.
+  - it: does not carry the app's selector labels
+    asserts:
+      - notEqual:
+          path: metadata.labels["app.kubernetes.io/name"]
+          value: yanachan
+
+  - it: checks health through the Service
+    asserts:
+      - contains:
+          path: spec.containers[0].command
+          content: http://yanachan:19080/api/health
