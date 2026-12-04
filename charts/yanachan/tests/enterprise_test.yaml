@@ -1,0 +1,272 @@
+suite: enterprise
+templates:
+  - deployment.yaml
+  - service.yaml
+  - serviceaccount.yaml
+  - pvc.yaml
+  - pdb.yaml
+  - ingress.yaml
+  - httproute.yaml
+  - networkpolicy.yaml
+  - valkey-configmap.yaml
+  - valkey-networkpolicy.yaml
+  - valkey-service.yaml
+  - valkey-statefulset.yaml
+  - tests/test-health.yaml
+release:
+  name: yanachan
+  namespace: yanachan
+values:
+  - values/server.yaml
+capabilities:
+  apiVersions:
+    - gateway.networking.k8s.io/v1
+tests:
+  # The chart never creates a Secret: it would put the client secret and the
+  # session keys into values, the release Secret and usually Git.
+  - it: renders no Secret in server mode with everything on
+    set:
+      replicaCount: 2
+      pdb.enabled: true
+      networkPolicy.enabled: true
+      ingress: {enabled: true, hosts: [{host: yana.example.com}]}
+      httpRoute: {enabled: true, parentRefs: [{name: gw}]}
+    asserts:
+      - containsDocument: {kind: Secret, apiVersion: v1}
+        not: true
+
+  - it: renders no Secret with an external Redis
+    values: [../ci/external-redis-values.yaml]
+    asserts:
+      - containsDocument: {kind: Secret, apiVersion: v1}
+        not: true
+
+  - it: renders no Secret in local mode, exposed
+    values: [values/local.yaml]
+    set:
+      exposure.authenticatedBy: ci
+      ingress: {enabled: true, hosts: [{host: yana.example.com}]}
+    asserts:
+      - containsDocument: {kind: Secret, apiVersion: v1}
+        not: true
+
+  - it: reads every server-mode key from an existing Secret
+    template: deployment.yaml
+    set:
+      auth.existingSecret: foo
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GITHUB_CLIENT_SECRET")].valueFrom.secretKeyRef.name
+          value: foo
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_SESSION_KEYS")].valueFrom.secretKeyRef.name
+          value: foo
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REDIS_PASSWORD")].valueFrom.secretKeyRef.name
+          value: foo
+
+  - it: gives the bundled Valkey its password from the existing Secret
+    template: valkey-statefulset.yaml
+    set:
+      auth.existingSecret: foo
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "VALKEY_PASSWORD")].valueFrom.secretKeyRef.name
+          value: foo
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "VALKEYCLI_AUTH")].valueFrom.secretKeyRef.name
+          value: foo
+
+  - it: reads every local-mode key from an existing Secret
+    template: deployment.yaml
+    values: [values/local.yaml]
+    set:
+      auth.existingSecret: foo
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GH_TOKEN")].valueFrom.secretKeyRef.name
+          value: foo
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GITHUB_CLIENT_ID")].valueFrom.secretKeyRef.name
+          value: foo
+
+  - it: points server mode at github.com by default
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_GRAPHQL_ENDPOINT")].value
+          value: https://api.github.com/graphql
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_GITHUB_WEB")].value
+          value: https://github.com
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REST_ENDPOINT")].value
+          value: https://api.github.com
+
+  - it: points both modes at GitHub Enterprise Server
+    template: deployment.yaml
+    values: [../examples/ghes.yaml]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_GRAPHQL_ENDPOINT")].value
+          value: https://ghe.example.com/api/graphql
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_GITHUB_WEB")].value
+          value: https://ghe.example.com
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REST_ENDPOINT")].value
+          value: https://ghe.example.com/api/v3
+
+  - it: renders the GitHub endpoints in local mode too
+    template: deployment.yaml
+    values: [values/local.yaml, ../examples/ghes.yaml]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_GRAPHQL_ENDPOINT")].value
+          value: https://ghe.example.com/api/graphql
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_GITHUB_WEB")].value
+          value: https://ghe.example.com
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REST_ENDPOINT")].value
+          value: https://ghe.example.com/api/v3
+
+  - it: sets the proxy variables
+    template: deployment.yaml
+    set:
+      proxy:
+        httpsProxy: http://proxy:3128
+        httpProxy: http://proxy:3129
+        noProxy: localhost,.svc
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "HTTPS_PROXY")].value
+          value: http://proxy:3128
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "HTTP_PROXY")].value
+          value: http://proxy:3129
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "NO_PROXY")].value
+          value: localhost,.svc
+
+  - it: sets no proxy variables by default
+    template: deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "HTTPS_PROXY")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "HTTP_PROXY")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "NO_PROXY")]
+
+  - it: trusts a corporate CA from a ConfigMap
+    template: deployment.yaml
+    set:
+      trustedCA.configMapName: corp-ca
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "SSL_CERT_DIR")].value
+          value: /etc/ssl/certs:/etc/yana-chan-4k/ca
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: trusted-ca
+            configMap:
+              name: corp-ca
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: trusted-ca
+            mountPath: /etc/yana-chan-4k/ca
+            readOnly: true
+
+  - it: trusts no extra CA by default
+    template: deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "SSL_CERT_DIR")]
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "trusted-ca")]
+
+  - it: passes the scheduling controls through
+    template: deployment.yaml
+    set:
+      priorityClassName: high
+      nodeSelector: {pool: apps}
+      tolerations: [{key: dedicated, operator: Exists}]
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions: [{key: zone, operator: In, values: [a]}]
+    asserts:
+      - equal: {path: spec.template.spec.priorityClassName, value: high}
+      - equal: {path: spec.template.spec.nodeSelector, value: {pool: apps}}
+      - equal: {path: spec.template.spec.tolerations, value: [{key: dedicated, operator: Exists}]}
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key
+          value: zone
+
+  - it: renders no scheduling controls by default
+    template: deployment.yaml
+    asserts:
+      - notExists: {path: spec.template.spec.priorityClassName}
+      - notExists: {path: spec.template.spec.nodeSelector}
+      - notExists: {path: spec.template.spec.tolerations}
+      - notExists: {path: spec.template.spec.affinity}
+
+  - it: pulls the release image from GHCR by default
+    template: deployment.yaml
+    chart:
+      appVersion: 9.8.7
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/christiannarbon/yanachan:9.8.7
+
+  - it: rewrites the registry for a mirror
+    template: deployment.yaml
+    chart:
+      appVersion: 9.8.7
+    set:
+      global.imageRegistry: mirror.corp:5000
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: mirror.corp:5000/christiannarbon/yanachan:9.8.7
+
+  - it: prefers the digest over the tag
+    template: deployment.yaml
+    set:
+      image.tag: "1.2.3"
+      image.digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/christiannarbon/yanachan@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+
+  - it: leaves the repository alone with an empty registry
+    template: deployment.yaml
+    set:
+      image: {registry: "", repository: yanachan, tag: ci}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: yanachan:ci
+
+  - it: drops the fixed user and group IDs for OpenShift
+    template: deployment.yaml
+    values: [../examples/openshift.yaml]
+    asserts:
+      - notExists: {path: spec.template.spec.securityContext.runAsUser}
+      - notExists: {path: spec.template.spec.securityContext.fsGroup}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+
+  - it: drops the bundled Valkey's fixed IDs for OpenShift
+    template: valkey-statefulset.yaml
+    values: [../examples/openshift.yaml]
+    asserts:
+      - notExists: {path: spec.template.spec.securityContext.runAsUser}
+      - notExists: {path: spec.template.spec.securityContext.runAsGroup}
+      - notExists: {path: spec.template.spec.securityContext.fsGroup}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
