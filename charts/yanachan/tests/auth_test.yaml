@@ -1,0 +1,289 @@
+suite: auth
+templates:
+  - deployment.yaml
+release:
+  name: yanachan
+  namespace: yanachan
+tests:
+  # The failure lists one "  - " line per missing item, from the start of the
+  # message up to "The Secret", so matching consecutive lines proves exactly
+  # which are named. Values the schema also refuses are in without-schema/.
+  - it: lists everything bare server mode is missing, in one failure, without auth.redis.url
+    asserts:
+      - failedTemplate:
+          errorPattern: '^\s*- auth\.publicURL [^\n]*\n  - auth\.clientId [^\n]*\n  - an access policy[^\n]*\nThe Secret'
+
+  - it: also asks for auth.redis.url without the bundled Valkey
+    set:
+      valkey.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: '^\s*- auth\.publicURL [^\n]*\n  - auth\.clientId [^\n]*\n  - auth\.redis\.url [^\n]*\n  - an access policy[^\n]*\nThe Secret'
+
+  - it: names only auth.publicURL when only it is missing
+    set:
+      auth.clientId: c
+      auth.allowAnyUser: true
+    asserts:
+      - failedTemplate:
+          errorPattern: '^\s*- auth\.publicURL [^\n]*\nThe Secret'
+
+  - it: names only auth.clientId when only it is missing
+    set:
+      auth.publicURL: https://yana.example.com
+      auth.allowAnyUser: true
+    asserts:
+      - failedTemplate:
+          errorPattern: '^\s*- auth\.clientId [^\n]*\nThe Secret'
+
+  - it: names only the access policy when only it is missing
+    set:
+      auth.publicURL: https://yana.example.com
+      auth.clientId: c
+    asserts:
+      - failedTemplate:
+          errorPattern: '^\s*- an access policy[^\n]*\nThe Secret'
+
+  - it: names only auth.redis.url when only it is missing
+    values:
+      - values/server.yaml
+    set:
+      valkey.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: '^\s*- auth\.redis\.url [^\n]*\nThe Secret'
+
+  - it: refuses both a CA ConfigMap and a CA Secret
+    values:
+      - ../ci/external-redis-values.yaml
+    set:
+      auth.redis.caConfigMap: a
+      auth.redis.caSecret: b
+    asserts:
+      - failedTemplate:
+          errorPattern: at most one of auth.redis.caConfigMap and auth.redis.caSecret
+
+  - it: wires server mode from values and the Secret
+    values:
+      - values/server.yaml
+    set:
+      auth.publicURL: https://yana.example.com/
+      auth.allowedOrgs: [a, b]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_AUTH_MODE")].value
+          value: server
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GITHUB_CLIENT_ID")].value
+          value: ci-placeholder-client-id
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GITHUB_CLIENT_SECRET")].valueFrom.secretKeyRef
+          value: {name: yanachan, key: github-client-secret}
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_SESSION_KEYS")].valueFrom.secretKeyRef
+          value: {name: yanachan, key: session-keys}
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_PUBLIC_URL")].value
+          value: https://yana.example.com
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_ALLOWED_ORGS")].value
+          value: a,b
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_ALLOW_ANY_USER")].value
+          value: "true"
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REDIS_PASSWORD")].valueFrom.secretKeyRef.key
+          value: redis-password
+
+  - it: renders no token, no state dir and no optional settings in server mode by default
+    values:
+      - values/server.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GH_TOKEN")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_STATE_DIR")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_SESSION_IDLE")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_TOKEN_MAX_AGE")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_OAUTH_APP_TOKEN_MAX_AGE")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_GITHUB_APP_TOKEN_MAX_AGE")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REDIS_PREFIX")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_ALLOWED_ORGS")]
+
+  - it: never marks the client secret or the session keys optional
+    values:
+      - values/server.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GITHUB_CLIENT_SECRET")].valueFrom.secretKeyRef.optional
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_SESSION_KEYS")].valueFrom.secretKeyRef.optional
+
+  - it: renders the session idle time once set
+    values:
+      - values/server.yaml
+    set:
+      auth.sessionIdle: 24h
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_SESSION_IDLE")].value
+          value: 24h
+
+  - it: renders only GHDASH_TOKEN_MAX_AGE for tokenMaxAge
+    values:
+      - values/server.yaml
+    set:
+      auth.tokenMaxAge: 1h
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_TOKEN_MAX_AGE")].value
+          value: 1h
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_OAUTH_APP_TOKEN_MAX_AGE")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_GITHUB_APP_TOKEN_MAX_AGE")]
+
+  - it: renders only GHDASH_OAUTH_APP_TOKEN_MAX_AGE for oauthAppTokenMaxAge
+    values:
+      - values/server.yaml
+    set:
+      auth.oauthAppTokenMaxAge: 2h
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_OAUTH_APP_TOKEN_MAX_AGE")].value
+          value: 2h
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_TOKEN_MAX_AGE")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_GITHUB_APP_TOKEN_MAX_AGE")]
+
+  - it: renders only GHDASH_GITHUB_APP_TOKEN_MAX_AGE for githubAppTokenMaxAge
+    values:
+      - values/server.yaml
+    set:
+      auth.githubAppTokenMaxAge: 30m
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_GITHUB_APP_TOKEN_MAX_AGE")].value
+          value: 30m
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_TOKEN_MAX_AGE")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_OAUTH_APP_TOKEN_MAX_AGE")]
+
+  - it: renders the Redis prefix once set
+    values:
+      - values/server.yaml
+    set:
+      auth.redis.prefix: "ci:"
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REDIS_PREFIX")].value
+          value: "ci:"
+
+  - it: trusts a Redis CA from a ConfigMap
+    values:
+      - ../ci/external-redis-values.yaml
+    set:
+      auth.redis.caConfigMap: redis-ca
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REDIS_CA_FILE")].value
+          value: /etc/yana/redis-ca/ca.crt
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: redis-ca
+            configMap:
+              name: redis-ca
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: redis-ca
+            mountPath: /etc/yana/redis-ca
+            readOnly: true
+
+  - it: trusts a Redis CA from a Secret under another key
+    values:
+      - ../ci/external-redis-values.yaml
+    set:
+      auth.redis.caSecret: redis-ca
+      auth.redis.caKey: server-ca.pem
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REDIS_CA_FILE")].value
+          value: /etc/yana/redis-ca/server-ca.pem
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: redis-ca
+            secret:
+              secretName: redis-ca
+
+  - it: mounts no Redis CA unless one is set
+    values:
+      - ../ci/external-redis-values.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "redis-ca")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REDIS_CA_FILE")]
+
+  - it: wires local mode from the optional token
+    values:
+      - values/local.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_AUTH_MODE")].value
+          value: local
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GH_TOKEN")].valueFrom.secretKeyRef
+          value: {name: yanachan, key: gh-token, optional: true}
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_STATE_DIR")].value
+          value: /data
+
+  - it: renders none of the server-mode settings in local mode
+    values:
+      - values/local.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GITHUB_CLIENT_SECRET")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_SESSION_KEYS")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_PUBLIC_URL")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REDIS_URL")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REDIS_PASSWORD")]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_REDIS_PREFIX")]
+
+  - it: passes a local-mode client ID as a plain value
+    values:
+      - values/local.yaml
+    set:
+      auth.clientId: Iv1.local
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GITHUB_CLIENT_ID")].value
+          value: Iv1.local
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "GITHUB_CLIENT_ID")].valueFrom
+
+  - it: reads the client secret from a renamed key
+    values:
+      - values/server.yaml
+    set:
+      auth.secretKeys.clientSecret: cs
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GITHUB_CLIENT_SECRET")].valueFrom.secretKeyRef.key
+          value: cs
