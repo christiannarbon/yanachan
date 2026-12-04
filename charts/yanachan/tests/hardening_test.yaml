@@ -1,0 +1,206 @@
+suite: hardening
+templates:
+  - deployment.yaml
+  - serviceaccount.yaml
+  - pvc.yaml
+release:
+  name: yanachan
+  namespace: yanachan
+values:
+  - values/server.yaml
+tests:
+  - it: runs local mode as one replica, replaced not rolled
+    template: deployment.yaml
+    values:
+      - values/local.yaml
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+      - notExists:
+          path: spec.strategy.rollingUpdate
+
+  - it: runs server mode as one rolling replica by default
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.strategy.type
+          value: RollingUpdate
+
+  - it: scales server mode with replicaCount
+    template: deployment.yaml
+    set:
+      replicaCount: 3
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 3
+
+  - it: probes /api/ready and /api/health in server mode
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /api/ready
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /api/health
+
+  - it: probes /api/ready and /api/health in local mode
+    template: deployment.yaml
+    values:
+      - values/local.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /api/ready
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /api/health
+
+  - it: mounts no service account token, on the pod or the ServiceAccount
+    asserts:
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+        template: deployment.yaml
+      - equal:
+          path: automountServiceAccountToken
+          value: false
+        template: serviceaccount.yaml
+
+  - it: runs as non-root with the runtime default seccomp profile
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.template.spec.securityContext.seccompProfile.type
+          value: RuntimeDefault
+
+  - it: keeps the container read-only, unprivileged and without capabilities
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation
+          value: false
+      - contains:
+          path: spec.template.spec.containers[0].securityContext.capabilities.drop
+          content: ALL
+
+  - it: hardens the wait-for-valkey init container the same way
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].securityContext.readOnlyRootFilesystem
+          value: true
+      - contains:
+          path: spec.template.spec.initContainers[0].securityContext.capabilities.drop
+          content: ALL
+
+  - it: turns off the gh CLI sign-in
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_ALLOW_GH_CLI")].value
+          value: "false"
+
+  - it: keeps the gh CLI sign-in off with extraEnv set
+    template: deployment.yaml
+    set:
+      extraEnv:
+        - name: FOO
+          value: bar
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "GHDASH_ALLOW_GH_CLI")].value
+          value: "false"
+      - equal:
+          path: spec.template.spec.containers[0].env[?(@.name == "FOO")].value
+          value: bar
+
+  - it: refuses extraEnv overriding GHDASH_ALLOW_GH_CLI
+    template: deployment.yaml
+    set:
+      extraEnv: [{name: GHDASH_ALLOW_GH_CLI, value: "true"}]
+    asserts:
+      - failedTemplate:
+          errorPattern: extraEnv must not set GHDASH_ALLOW_GH_CLI
+
+  - it: refuses extraEnv overriding GHDASH_ADDR
+    template: deployment.yaml
+    set:
+      extraEnv: [{name: GHDASH_ADDR, value: ":1"}]
+    asserts:
+      - failedTemplate:
+          errorPattern: extraEnv must not set GHDASH_ADDR
+
+  - it: refuses extraEnv overriding GHDASH_STATE_DIR
+    template: deployment.yaml
+    values:
+      - values/local.yaml
+    set:
+      extraEnv: [{name: GHDASH_STATE_DIR, value: /tmp}]
+    asserts:
+      - failedTemplate:
+          errorPattern: extraEnv must not set GHDASH_STATE_DIR
+
+  - it: refuses extraEnv overriding GHDASH_AUTH_MODE
+    template: deployment.yaml
+    set:
+      extraEnv: [{name: GHDASH_AUTH_MODE, value: local}]
+    asserts:
+      - failedTemplate:
+          errorPattern: extraEnv must not set GHDASH_AUTH_MODE
+
+  - it: refuses GH_TOKEN in extraEnv in server mode
+    template: deployment.yaml
+    set:
+      extraEnv: [{name: GH_TOKEN, value: x}]
+    asserts:
+      - failedTemplate:
+          errorPattern: extraEnv must not set GH_TOKEN
+
+  - it: refuses GITHUB_TOKEN in extraEnv in server mode
+    template: deployment.yaml
+    set:
+      extraEnv: [{name: GITHUB_TOKEN, value: x}]
+    asserts:
+      - failedTemplate:
+          errorPattern: extraEnv must not set GITHUB_TOKEN
+
+  - it: refuses GHDASH_GITHUB_TOKEN in extraEnv in server mode
+    template: deployment.yaml
+    set:
+      extraEnv: [{name: GHDASH_GITHUB_TOKEN, value: x}]
+    asserts:
+      - failedTemplate:
+          errorPattern: extraEnv must not set GHDASH_GITHUB_TOKEN
+
+  - it: allows a token in extraEnv in local mode
+    template: deployment.yaml
+    values:
+      - values/local.yaml
+    set:
+      extraEnv: [{name: GITHUB_TOKEN, value: x}]
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: keeps the local-mode PVC on uninstall
+    template: pvc.yaml
+    values:
+      - values/local.yaml
+    asserts:
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
