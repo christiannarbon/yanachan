@@ -8,3 +8,11 @@ auth:
     url: redis://valkey:6379/0
 valkey:
   enabled: false
+# The image built locally and loaded into kind; never pulled.
+image:
+  registry: ""
+  repository: yanachan
+  tag: ci
+  pullPolicy: Never
+persistence:
+  size: 128Mi
