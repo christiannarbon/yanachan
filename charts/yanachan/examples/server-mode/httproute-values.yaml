@@ -19,8 +19,8 @@ ingress:
 httpRoute:
   enabled: true
   parentRefs:
-    - name: <your-gateway>
-      namespace: <gateway-namespace>
+    - name: your-gateway
+      namespace: your-gateway-namespace
   hostnames: [yana.example.com]
 networkPolicy:
   enabled: true
