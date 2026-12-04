@@ -1,0 +1,30 @@
+# Server mode with the bundled Valkey and the enterprise values set.
+auth:
+  mode: server
+  publicURL: http://localhost:19080
+  clientId: ci-placeholder-client-id
+  allowAnyUser: true
+  sessionIdle: 24h
+  sessionMax: 72h
+  tokenMaxAge: 1h
+  oauthAppTokenMaxAge: 2h
+  redis:
+    prefix: "ci:"
+proxy:
+  # Redis is not HTTP, but the Valkey name is listed so it could never reach a proxy.
+  noProxy: localhost,127.0.0.1,yanachan-valkey,.svc,.cluster.local
+extraEnv:
+  - name: YANA_CI_MARKER
+    value: enterprise
+priorityClassName: ""
+valkey:
+  persistence:
+    size: 128Mi
+# The image built locally and loaded into kind; never pulled.
+image:
+  registry: ""
+  repository: yanachan
+  tag: ci
+  pullPolicy: Never
+persistence:
+  size: 128Mi
