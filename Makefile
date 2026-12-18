@@ -399,6 +399,12 @@ chart-test: ## Run the chart's helm-unittest suites
 chart-docs: ## Regenerate the chart README from values.yaml and README.md.gotmpl
 	@cd $(ROOT) && go run github.com/norwoodj/helm-docs/cmd/helm-docs@$(HELM_DOCS_VERSION) --chart-search-root charts
 
+# The examples/ overlays: kustomize's helmCharts, the external-Redis values and
+# the Argo CD and Flux manifests. Needs a standalone kustomize 5.8.1 or newer.
+.PHONY: chart-overlays
+chart-overlays: ## Render and check the examples/ overlays (kustomize, Argo CD, Flux)
+	@K8S_VERSION=$(lastword $(CHART_K8S_VERSIONS)) $(ROOT)/scripts/chart-overlays-check.sh
+
 # A disposable kind cluster with its own kubeconfig, so ~/.kube/config and every
 # other cluster are never touched. Deleted whether the test passes or not.
 .PHONY: chart-install-test
