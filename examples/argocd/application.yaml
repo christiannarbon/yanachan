@@ -1,0 +1,46 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: yanachan
+  namespace: argocd
+spec:
+  project: default
+  source:
+    # Argo CD's Helm OCI form: the registry path without oci://, and the chart name.
+    repoURL: ghcr.io/christiannarbon/charts
+    chart: yanachan
+    targetRevision: 0.1.0
+    helm:
+      releaseName: yanachan
+      valuesObject:
+        auth:
+          mode: server
+          publicURL: https://yana.example.com
+          clientId: your-oauth-app-client-id
+          allowedOrgs: [your-org]
+          # Holds github-client-secret, session-keys and redis-password.
+          # It must exist before the first sync.
+          existingSecret: yanachan
+        # Sessions and settings go to the chart's bundled Valkey.
+        replicaCount: 2
+        pdb:
+          enabled: true
+        ingress:
+          enabled: true
+          className: your-ingress-class
+          hosts:
+            - host: yana.example.com
+          tls:
+            - hosts: [yana.example.com]
+              secretName: yanachan-tls
+        networkPolicy:
+          enabled: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: yana-chan-4k
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
