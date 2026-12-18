@@ -32,6 +32,9 @@ knowledge is assumed; if you are here to change the code, start at
 
 ## For organisations
 
+- [Installing the chart](../../examples/README.md) — the published Helm chart
+  from a values file, kustomize, Argo CD or Flux, and the three ways to create
+  its Secret.
 - [OAuth App or GitHub App](github-app.md) — register the app server mode signs
   everyone in with, and choose between the two.
 - [Redis or Valkey](redis.md) — where server mode keeps sessions and settings,

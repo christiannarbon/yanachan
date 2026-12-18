@@ -1,0 +1,34 @@
+# Server mode with a managed Redis/Valkey instead of the bundled Valkey.
+#
+#   helm install yanachan oci://ghcr.io/christiannarbon/charts/yanachan \
+#     --version 0.1.0 -n yana-chan-4k --create-namespace -f values.yaml
+
+auth:
+  mode: server
+  publicURL: https://yana.example.com
+  clientId: your-oauth-app-client-id
+  allowedOrgs: [your-org]
+  # Holds github-client-secret, session-keys and redis-password (the service's
+  # password). Create it first.
+  existingSecret: yanachan
+  redis:
+    # No password here; it is redis-password in the Secret.
+    url: rediss://redis.example.internal:6378/0
+    # Only if the server's certificate comes from a private CA.
+    caConfigMap: redis-ca
+
+replicaCount: 2
+pdb:
+  enabled: true
+
+valkey:
+  enabled: false
+
+networkPolicy:
+  enabled: true
+  egress:
+    redis:
+      port: 6378
+      to:
+        # Your instance's address.
+        - ipBlock: {cidr: 10.0.0.5/32}

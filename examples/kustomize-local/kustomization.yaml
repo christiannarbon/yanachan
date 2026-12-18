@@ -1,0 +1,19 @@
+# The kustomize/ overlay rendered from this repository's charts/, for CI.
+# Paths leave this directory, so build it with
+# --load-restrictor LoadRestrictionsNone.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: yana-chan-4k
+helmGlobals:
+  chartHome: ../../charts
+helmCharts:
+  - name: yanachan
+    releaseName: yanachan
+    namespace: yana-chan-4k
+    skipTests: true
+    valuesFile: ../kustomize/values.yaml
+patches:
+  - path: ../kustomize/patches/team-labels.yaml
+    target:
+      kind: Deployment
+      name: yanachan

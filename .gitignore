@@ -42,3 +42,5 @@ node_modules/
 .vscode/
 
 dev_notes/*
+# Charts kustomize downloads when the examples/kustomize overlay is built.
+/examples/kustomize/charts/

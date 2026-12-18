@@ -1,0 +1,30 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: yanachan
+  namespace: yana-chan-4k
+spec:
+  interval: 10m
+  releaseName: yanachan
+  chartRef:
+    kind: OCIRepository
+    name: yanachan
+  # Whatever creates the Secret yanachan (a Kustomization holding a SealedSecret
+  # or an ExternalSecret) goes here, so the release waits for it.
+  # dependsOn:
+  #   - name: yanachan-secrets
+  values:
+    auth:
+      mode: server
+      publicURL: https://yana.example.com
+      clientId: your-oauth-app-client-id
+      allowedOrgs: [your-org]
+      # Holds github-client-secret, session-keys and redis-password. Never
+      # inject them with valuesFrom.
+      existingSecret: yanachan
+    # Sessions and settings go to the chart's bundled Valkey.
+    replicaCount: 2
+    pdb:
+      enabled: true
+    networkPolicy:
+      enabled: true

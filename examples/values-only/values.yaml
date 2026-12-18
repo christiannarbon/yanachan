@@ -1,0 +1,50 @@
+# Server mode for a team, behind an Ingress with TLS, with the bundled Valkey.
+#
+#   helm install yanachan oci://ghcr.io/christiannarbon/charts/yanachan \
+#     --version 0.1.0 -n yana-chan-4k --create-namespace -f values.yaml
+
+auth:
+  mode: server
+  # Same host as the Ingress and the OAuth App's callback URL.
+  publicURL: https://yana.example.com
+  clientId: your-oauth-app-client-id
+  allowedOrgs: [your-org]
+  # Holds github-client-secret, session-keys and redis-password. Create it first.
+  existingSecret: yanachan
+
+# Sessions and settings go to the chart's bundled Valkey (valkey.enabled defaults
+# to true), so the app pods keep no state and can run side by side.
+replicaCount: 2
+pdb:
+  enabled: true
+
+ingress:
+  enabled: true
+  className: your-ingress-class
+  annotations: {}
+  #  cert-manager.io/cluster-issuer: your-issuer
+  hosts:
+    - host: yana.example.com
+  tls:
+    - hosts: [yana.example.com]
+      secretName: yanachan-tls
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: "1"
+    memory: 256Mi
+
+networkPolicy:
+  enabled: true
+  # The ingress controller usually runs in its own namespace; let it in.
+  # ingressFrom:
+  #   - namespaceSelector:
+  #       matchLabels:
+  #         kubernetes.io/metadata.name: ingress-nginx
+
+# valkey:
+#   persistence:
+#     storageClass: your-storage-class

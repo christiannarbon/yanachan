@@ -1,0 +1,13 @@
+auth:
+  mode: server
+  publicURL: https://yana.example.com
+  clientId: your-oauth-app-client-id
+  allowedOrgs: [your-org]
+  # Holds github-client-secret, session-keys and redis-password. Create it first.
+  existingSecret: yanachan
+# Sessions and settings go to the chart's bundled Valkey (valkey.enabled defaults to true).
+replicaCount: 2
+pdb:
+  enabled: true
+networkPolicy:
+  enabled: true

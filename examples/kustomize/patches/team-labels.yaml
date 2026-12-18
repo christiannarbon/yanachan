@@ -1,0 +1,12 @@
+# Something the chart deliberately has no value for: an annotation your
+# platform reads to find the owning team. A strategic-merge patch, so it adds to
+# whatever annotations the chart renders, including none.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yanachan
+spec:
+  template:
+    metadata:
+      annotations:
+        team.example.com/owner: platform-team
