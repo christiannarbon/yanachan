@@ -5,10 +5,12 @@ on:
     branches: [main]
     paths: &paths
       - "charts/**"
+      - "examples/**"
       - "deploy/docker/**"
       - "backend/**"
       - "frontend/**"
       - "scripts/chart-install-test.sh"
+      - "scripts/chart-overlays-check.sh"
       - "Makefile"
       - ".github/workflows/chart.yml"
   pull_request:
@@ -30,6 +32,8 @@ env:
   KUBECONFORM_VERSION: v0.8.0
   KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
   HELM_4: v4.3.2
+  KUSTOMIZE_VERSION: v5.8.3
+  KUSTOMIZE_SHA256: cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61
 
 jobs:
   lint:
@@ -85,6 +89,31 @@ jobs:
       # Every ci and example file, on the oldest and newest tested Kubernetes.
       - name: Schema-check every render
         run: make chart-schema
+
+  overlays:
+    name: Overlays (kustomize, Argo CD, Flux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_4 }}
+      # Standalone, not kubectl's: kustomize before 5.8.1 cannot drive Helm 4.
+      - name: Install kustomize and kubeconform
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSfLo "$RUNNER_TEMP/kustomize.tgz" \
+            "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          echo "${KUSTOMIZE_SHA256}  $RUNNER_TEMP/kustomize.tgz" | sha256sum -c
+          tar xzf "$RUNNER_TEMP/kustomize.tgz" -C "$RUNNER_TEMP/bin" kustomize
+          curl -sSfLo "$RUNNER_TEMP/kubeconform.tgz" \
+            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  $RUNNER_TEMP/kubeconform.tgz" | sha256sum -c
+          tar xzf "$RUNNER_TEMP/kubeconform.tgz" -C "$RUNNER_TEMP/bin" kubeconform
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Render and check the overlays
+        run: make chart-overlays
 
   docs:
     name: Chart README
