@@ -1,0 +1,20 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: yanachan
+  namespace: yana-chan-4k
+spec:
+  interval: 10m
+  url: oci://ghcr.io/christiannarbon/charts/yanachan
+  ref:
+    # One exact version, never a range.
+    semver: "0.1.0"
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+  # Turn on once the chart is signed.
+  # verify:
+  #   provider: cosign
+  #   matchOIDCIdentity:
+  #     - issuer: "^https://token.actions.githubusercontent.com$"
+  #       subject: "^https://github.com/christiannarbon/yanachan/\\.github/workflows/release\\.yml@refs/tags/v"
