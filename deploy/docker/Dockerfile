@@ -34,7 +34,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
 # ---- runtime --------------------------------------------------------------
 # 3.24, matching the Alpine the node and golang builder images are themselves
 # built on. The old 3.21 pin was three releases behind.
-FROM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 RUN apk add --no-cache ca-certificates tzdata \
  && adduser -D -u 10001 -h /home/yana yana \
  && mkdir -p /data && chown yana:yana /data
