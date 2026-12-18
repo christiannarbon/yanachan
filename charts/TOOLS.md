@@ -11,6 +11,7 @@ last column says, together.
 | helm-unittest | `v1.3.0` | 2026-12-04 | `chart.yml` (lint), `make chart-test` | the release tarball, checked against its sha256 and unpacked into `$HELM_PLUGINS` (below) |
 | kubeconform | `v0.8.0` | 2026-12-04 | `chart.yml` (schema), `make chart-schema` | the release tarball, checked against its sha256 |
 | helm-docs | `v1.15.1` | 2026-12-04 | `chart.yml` (docs), `make chart-docs` | `go run github.com/norwoodj/helm-docs/cmd/helm-docs@v1.15.1` (the Makefile does this) |
+| kustomize | `v5.8.3` | 2026-12-18 | `chart.yml` (overlays), `make chart-overlays` | the standalone release tarball, checked against its sha256; locally `brew install kustomize`. Never `kubectl kustomize`: before 5.8.1 it calls `helm version -c`, which Helm 4 removed |
 | kind | `v0.33.0` | 2026-12-04 | `chart.yml` (install), `make chart-install-test` | `helm/kind-action` in CI; locally `brew install kind` |
 | `helm/kind-action` | `v1.15.2` | 2026-12-04 | `chart.yml` (install) | pinned by commit SHA |
 | `azure/setup-helm` | `v5.1.0` | 2026-12-04 | `chart.yml` | pinned by commit SHA |
