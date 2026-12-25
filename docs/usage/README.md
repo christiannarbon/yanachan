@@ -28,7 +28,11 @@ knowledge is assumed; if you are here to change the code, start at
 ## Running it somewhere else
 
 - [Docker](docker.md) — one container, state on a volume, published on loopback.
-- [Kubernetes](kubernetes.md) — a local cluster, one command up, one command down.
+- [Kubernetes](kubernetes.md) — the developer loop: the chart in local mode on a
+  local cluster, one command up, one command down.
+- [Migrating from the kustomize manifests](migrating-from-kustomize.md) — move an
+  install made before the chart onto it, keeping the stored session, and move a
+  team onto server mode.
 
 ## For organisations
 
