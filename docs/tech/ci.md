@@ -18,7 +18,6 @@ alone so the record of what passed stays intact.
 | **Frontend** | the lockfile installs, `vue-tsc` passes, the unit tests pass, the bundle builds |
 | **Vulnerabilities** | `govulncheck` finds no reachable vulnerability in the standard library or go-redis |
 | **Build and smoke test** | `THIRD_PARTY_NOTICES.md` matches the dependencies, and `make build` produces a binary that serves the embedded app correctly |
-| **Kubernetes manifests** | both overlays render, schema-check, and keep their security posture |
 | **Container image** | the image builds for amd64 and arm64, both start, it is labelled and licensed, it runs in local and server mode, it has no fixable critical vulnerability, and it has not grown |
 | **Documentation** | every internal link in the Markdown resolves |
 
@@ -84,17 +83,6 @@ bundle compiles fine and then answers `frontend bundle is missing`.
 The last two assertions cover the DNS-rebinding guard end to end. It has unit
 tests at the handler level; this is the one place it is exercised in the built
 binary.
-
-**Kubernetes manifests.** `kustomize` and `kubeconform` are downloaded at pinned
-versions rather than taken from the runner image, because what is preinstalled
-there changes without notice. Both overlays are rendered — `prod` is the one
-nobody renders by hand, so it is the one that quietly breaks.
-
-Beyond the schema, two assertions about things that fail silently: the
-[pod hardening](../usage/kubernetes.md#pod-hardening) survives, and neither
-overlay grows an `Ingress`, a `LoadBalancer` or a `NodePort`. The pod holds a
-GitHub token and has no login of its own, so ClusterIP is a decision rather than
-a default.
 
 **Container image.** The only job that exercises the digest-pinned base images,
 and the only one that sees what a release ships. In order:
@@ -170,8 +158,9 @@ cancellation as `ci.yml`.
 | **Chart README** | `charts/yanachan/README.md` is exactly what helm-docs generates from `values.yaml` and `README.md.gotmpl` |
 | **Install on kind** | the chart installs, passes `helm test`, upgrades and uninstalls with every `ci/` values file, each in its own Pod Security `restricted` namespace |
 
-**Unit tests.** One suite per concern: names, the pod hardening (the
-assertions the kustomize-era `manifests` job makes, carried over), replicas and
+**Unit tests.** One suite per concern: names, the [pod hardening](../usage/kubernetes.md#pod-hardening)
+(the assertions the old kustomize `manifests` job made, carried over, along with
+its check that local mode exposes nothing by default, in the exposure suite), replicas and
 the PodDisruptionBudget, the auth values and their validation, exposure and the
 NetworkPolicy, the enterprise values, the test hook, and the bundled Valkey.
 The chart never renders a Secret, and `extraEnv` cannot override the variables
@@ -207,7 +196,7 @@ The script refuses any kube context that is not `kind-*` and requires
 make check         # gofmt, go vet, go test, vue-tsc, and the doc links
 make docs-check    # just the documentation links
 make build         # what the build job builds
-make k8s-validate  # renders and schema-checks both overlays
+make k8s-validate  # chart-lint, then schema-checks the developer-loop render
 make docker-build  # the image
 make valkey-up && make test-redis && make valkey-down   # the Redis/Valkey job
 make chart-lint    # the chart workflow's lint step, with your Helm
@@ -239,14 +228,12 @@ it meant last week.
 | Go | from `backend/go.mod` | the `toolchain` line is the single pin |
 | Node | 24 | matching the Dockerfile's builder |
 | govulncheck | `v1.9.0` | workflow |
-| kustomize | `v5.4.3` | workflow |
-| kubeconform | `v0.6.7` | workflow, `-kubernetes-version 1.33.0` |
 | Valkey | `9.1.3-alpine`, by digest | `VALKEY_IMAGE` in the workflow's `env:` and in the Makefile; not seen by Dependabot, so refresh both by hand |
 | Trivy | `aquasecurity/trivy-action` `v0.36.0`, by commit SHA | workflow; the action pins the Trivy release it installs |
 | QEMU | `docker/setup-qemu-action` `v4.4.0`, by commit SHA | workflow |
 | vitest | `5.0.5` | `frontend/package-lock.json` |
 | Actions | by commit SHA, version in a trailing comment | workflow |
-| Helm, helm-unittest, kubeconform, helm-docs, kind | see [`charts/TOOLS.md`](../../charts/TOOLS.md) | `chart.yml` and the Makefile's chart section |
+| Helm, helm-unittest, kubeconform, helm-docs, kind, kustomize | see [`charts/TOOLS.md`](../../charts/TOOLS.md) | `chart.yml` and the Makefile's chart section |
 
 [Dependabot](../../.github/dependabot.yml) moves the action pins weekly, the
 Dockerfile's base image digests weekly, and the frontend packages monthly as one
@@ -267,7 +254,6 @@ run yourself:
 | Job | Start at |
 | --- | --- |
 | Backend, Redis/Valkey, Frontend, Build | [build and tests](troubleshooting/build-and-tests.md) |
-| Kubernetes manifests | [Kubernetes](troubleshooting/kubernetes.md) |
 | Container image | [Docker](../usage/docker.md) |
 | Documentation | the checker names the file and the link |
 | Chart: lint, unit tests, schemas, README | the failing `make chart-*` target, run locally |
