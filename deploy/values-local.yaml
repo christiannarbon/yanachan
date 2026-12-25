@@ -1,0 +1,15 @@
+# The developer loop (make k8s-up): one person, their own gh token, through the tunnel.
+# Organisations install the published chart in server mode instead (docs/usage/kubernetes.md).
+auth:
+  mode: local
+image:
+  registry: ""
+  repository: yanachan
+  tag: dev
+  # The image is loaded into the node, never pulled.
+  pullPolicy: IfNotPresent
+persistence:
+  size: 128Mi
+resources:
+  requests: {cpu: 10m, memory: 32Mi}
+  limits: {cpu: 500m, memory: 128Mi}

@@ -39,11 +39,11 @@ LDFLAGS    := -s -w -X $(BUILDINFO).Version=$(VERSION) -X $(BUILDINFO).Commit=$(
 
 DEV_ORIGIN := http://localhost:$(WEB_PORT)
 
-# Kubernetes
-NS         := yana-chan-4k
-K8S_DIR    := k8s
-OVERLAY    ?= dev
-K8S_SECRET := yana-chan-4k
+# Kubernetes: the developer loop installs the chart (CHART, below) in local mode.
+NS           := yana-chan-4k
+RELEASE      := yanachan
+CHART_VALUES ?= $(ROOT)/deploy/values-local.yaml
+K8S_SECRET   := $(RELEASE)
 PF_PORT    ?= $(API_PORT)
 PF_PID     := .k8s-portforward.pid
 PF_LOG     := .k8s-portforward.log
@@ -59,7 +59,7 @@ IS_MINIKUBE = minikube profile list -o json 2>/dev/null | grep -q '"Name":"'"$$c
 help: ## Show this help
 	@echo "Yana-chan 4K"
 	@echo ""
-	@echo "  API port $(API_PORT)   dev web port $(WEB_PORT)   image $(IMAGE)   overlay $(OVERLAY)"
+	@echo "  API port $(API_PORT)   dev web port $(WEB_PORT)   image $(IMAGE)   chart values $(notdir $(CHART_VALUES))"
 	@echo ""
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) \
 		| sort \
@@ -89,6 +89,8 @@ doctor: ## Check that the tools this project needs are present
 	@command -v docker >/dev/null  && echo "  docker    $$(docker --version | awk '{print $$3}' | tr -d ,)" || echo "  docker    MISSING (optional)"
 	@command -v kubectl >/dev/null && echo "  kubectl   present"                                 || echo "  kubectl   MISSING (optional)"
 	@command -v minikube >/dev/null && echo "  minikube  $$(minikube version --short 2>/dev/null)" || echo "  minikube  MISSING (optional)"
+	@command -v helm >/dev/null    && echo "  helm      $$(helm version --short 2>/dev/null)"  || echo "  helm      MISSING (optional: needed for make k8s-*)"
+	@command -v kubeconform >/dev/null && echo "  kubeconform present"                            || echo "  kubeconform MISSING (optional: needed for make k8s-validate)"
 
 # ------------------------------------------------------------------ build ---
 
@@ -217,7 +219,7 @@ docker-logs: ## Follow the container logs
 # ------------------------------------------------------------- kubernetes ---
 
 .PHONY: k8s-up
-k8s-up: ## Bring the whole Kubernetes stack up and open a tunnel to it
+k8s-up: ## Developer loop: build the image, load it, install the chart in local mode
 	@echo "==> cluster"
 	@$(MAKE) --no-print-directory k8s-cluster
 	@echo "==> image"
@@ -225,9 +227,14 @@ k8s-up: ## Bring the whole Kubernetes stack up and open a tunnel to it
 	@echo "==> secret"
 	@$(MAKE) --no-print-directory k8s-secret
 	@echo "==> deploy"
-	kubectl apply -k $(K8S_DIR)/overlays/$(OVERLAY)
-	@echo "==> waiting for the pod"
-	kubectl -n $(NS) rollout status deploy/yana-chan-4k --timeout=300s
+	kubectl create namespace $(NS) --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+	kubectl label namespace $(NS) --overwrite \
+	  pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/enforce-version=latest >/dev/null
+	@# The image ID as a pod annotation, so a rebuilt image under the same tag rolls the pod.
+	helm upgrade --install $(RELEASE) $(CHART) -n $(NS) -f $(CHART_VALUES) \
+	  --set image.repository=$(IMAGE_NAME) --set image.tag=$(IMAGE_TAG) \
+	  --set-string podAnnotations.image-id="$$(docker image inspect -f '{{.Id}}' $(IMAGE) | cut -c8-19)" \
+	  --wait --timeout 300s
 	@$(MAKE) --no-print-directory k8s-tunnel
 	@echo
 	@echo "  Yana-chan 4K is up:  http://localhost:$(PF_PORT)"
@@ -282,7 +289,7 @@ k8s-secret: ## Create or replace the GitHub secret in the cluster
 .PHONY: k8s-tunnel
 k8s-tunnel: ## (Re)start the background port-forward
 	@$(MAKE) --no-print-directory k8s-untunnel
-	@nohup kubectl -n $(NS) port-forward svc/yana-chan-4k $(PF_PORT):19080 >$(PF_LOG) 2>&1 & echo $$! >$(PF_PID)
+	@nohup kubectl -n $(NS) port-forward svc/$(RELEASE) $(PF_PORT):19080 >$(PF_LOG) 2>&1 & echo $$! >$(PF_PID)
 	@echo "==> tunnel on :$(PF_PORT) (pid $$(cat $(PF_PID)))"
 	@for i in $$(seq 1 30); do \
 		curl -sf http://localhost:$(PF_PORT)/api/health >/dev/null 2>&1 && exit 0; \
@@ -293,21 +300,21 @@ k8s-tunnel: ## (Re)start the background port-forward
 .PHONY: k8s-untunnel
 k8s-untunnel: ## Stop the background port-forward
 	@if [ -f $(PF_PID) ]; then kill $$(cat $(PF_PID)) 2>/dev/null || true; rm -f $(PF_PID); fi
-	@pkill -f "port-forward svc/yana-chan-4k $(PF_PORT):19080" 2>/dev/null || true
+	@pkill -f "port-forward svc/$(RELEASE) $(PF_PORT):19080" 2>/dev/null || true
 
 .PHONY: k8s-open
 k8s-open: ## Port-forward in the foreground (ctrl-c to stop)
 	@echo "http://localhost:$(PF_PORT)  (ctrl-c to stop)"
-	kubectl -n $(NS) port-forward svc/yana-chan-4k $(PF_PORT):19080
+	kubectl -n $(NS) port-forward svc/$(RELEASE) $(PF_PORT):19080
 
 .PHONY: k8s-logs
 k8s-logs: ## Follow the dashboard logs in the cluster
-	kubectl -n $(NS) logs -f deploy/yana-chan-4k
+	kubectl -n $(NS) logs -f deploy/$(RELEASE)
 
 .PHONY: k8s-restart
 k8s-restart: ## Restart the pod, picking up a changed secret or image
-	kubectl -n $(NS) rollout restart deploy/yana-chan-4k
-	kubectl -n $(NS) rollout status deploy/yana-chan-4k --timeout=300s
+	kubectl -n $(NS) rollout restart deploy/$(RELEASE)
+	kubectl -n $(NS) rollout status deploy/$(RELEASE) --timeout=300s
 
 .PHONY: k8s-status
 k8s-status: ## Show what is running in the cluster
@@ -325,19 +332,21 @@ k8s-status: ## Show what is running in the cluster
 .PHONY: k8s-down
 k8s-down: ## Tear the Kubernetes stack down (deletes the PVC and the stored session)
 	@$(MAKE) --no-print-directory k8s-untunnel
-	kubectl delete -k $(K8S_DIR)/overlays/$(OVERLAY) --ignore-not-found --wait=false
+	-helm uninstall $(RELEASE) -n $(NS) --wait
+	@# The chart keeps the PVC on uninstall; this target deletes the stored session on purpose.
+	kubectl -n $(NS) delete pvc $(RELEASE)-state --ignore-not-found
+	kubectl delete namespace $(NS) --ignore-not-found --wait=false
 	@echo "==> waiting for the namespace to finish deleting"
 	@kubectl wait --for=delete ns/$(NS) --timeout=180s 2>/dev/null || true
 	@rm -f $(PF_LOG)
-	@echo "yana-chan-4k removed. The cluster itself is still running."
+	@echo "yanachan removed, with its PVC and stored session. The cluster itself is still running."
 
 .PHONY: k8s-validate
-k8s-validate: ## Render and schema-check both overlays
-	kubectl kustomize $(K8S_DIR)/overlays/dev  > /tmp/ghdash-dev.yaml
-	kubectl kustomize $(K8S_DIR)/overlays/prod > /tmp/ghdash-prod.yaml
-	docker run --rm -v /tmp:/work ghcr.io/yannh/kubeconform:latest \
-	  -strict -summary -kubernetes-version 1.33.0 \
-	  /work/ghdash-dev.yaml /work/ghdash-prod.yaml
+k8s-validate: ## Lint the chart and schema-check the developer-loop render
+	@$(MAKE) --no-print-directory chart-lint
+	@set -eo pipefail; \
+	helm template $(RELEASE) $(CHART) -n $(NS) -f $(CHART_VALUES) \
+	  | kubeconform -strict -summary -kubernetes-version $(lastword $(CHART_K8S_VERSIONS))
 
 # Kept as aliases: the tunnel is the only way in, so it has a short name.
 .PHONY: tunnel

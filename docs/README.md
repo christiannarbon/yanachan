@@ -18,7 +18,7 @@ You want the thing on screen, authenticated, showing your pull requests.
 | [Themes](usage/themes.md) | the ten palettes and how to pick one |
 | [Language](usage/language.md) | English and Japanese |
 | [Docker](usage/docker.md) | building and running the container |
-| [Kubernetes](usage/kubernetes.md) | `make k8s-up`, the tunnel, the secret, the overlays |
+| [Kubernetes](usage/kubernetes.md) | `make k8s-up` on the chart in local mode, the tunnel, the secret |
 
 ## [Tech](tech/) — how it is built
 

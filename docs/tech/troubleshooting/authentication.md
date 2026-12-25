@@ -42,7 +42,7 @@ counts as unset: empty values are treated as absent.
 Under Kubernetes, check the secret actually has content:
 
 ```sh
-kubectl -n yana-chan-4k get secret yana-chan-4k -o jsonpath='{.data.gh-token}' | base64 -d | wc -c
+kubectl -n yana-chan-4k get secret yanachan -o jsonpath='{.data.gh-token}' | base64 -d | wc -c
 ```
 
 Zero means `make k8s-secret` ran without a token. Re-run it, then

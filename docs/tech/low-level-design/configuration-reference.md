@@ -104,21 +104,21 @@ Not environment variables for the binary — arguments to the Makefile.
 | `WEB_PORT` | `19090` | `dev` (vite) |
 | `API_HOST` | `127.0.0.1` | `run`, `dev` |
 | `IMAGE_NAME` / `IMAGE_TAG` | `yanachan` / `dev` | `images`, `docker-*`, `k8s-load` |
-| `OVERLAY` | `dev` | every `k8s-*` target |
+| `CHART_VALUES` | `deploy/values-local.yaml` | `k8s-up`, `k8s-validate`: the values the developer loop installs the chart with |
 | `PF_PORT` | `$(API_PORT)` | the Kubernetes port-forward |
 
 ```sh
 make run API_PORT=18080
-make k8s-up OVERLAY=prod PF_PORT=18080
+make k8s-up CHART_VALUES=$HOME/yana-values.yaml PF_PORT=18080
 ```
 
 ## Where each deployment sets what
 
 | | `make run` | Docker | Kubernetes |
 | --- | --- | --- | --- |
-| `GHDASH_AUTH_MODE` | `local` | `local` | `local` (the Helm chart, when it lands, defaults to `server`) |
+| `GHDASH_AUTH_MODE` | `local` | `local` | `local` (`make k8s-up`; the Helm chart itself defaults to `server`) |
 | `GHDASH_ADDR` | `127.0.0.1:19080` | `:19080` | `:19080` |
 | `GHDASH_STATE_DIR` | OS config dir | `/data` (volume) | `/data` (PVC) |
 | `GHDASH_ALLOW_GH_CLI` | `true` | `false` | `false` |
-| `GH_TOKEN` | inherited | forwarded on approval | from the `yana-chan-4k` secret, optional |
+| `GH_TOKEN` | inherited | forwarded on approval | from the `yanachan` secret, optional |
 | `GITHUB_CLIENT_ID` | inherited | passed through compose | from the secret, optional |
