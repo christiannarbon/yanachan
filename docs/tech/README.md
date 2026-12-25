@@ -40,10 +40,11 @@ Symptom-first, grouped by where the symptom appears: [authentication](troublesho
 ## [Continuous integration](ci.md)
 
 Seven jobs on every pull request: the two halves compile and test, the shipped
-binary is built and smoke tested over HTTP, both Kubernetes overlays render and
-keep their security posture, the container image builds and behaves, the
-standard library is scanned for reachable vulnerabilities, and every internal
-documentation link is resolved. [What each job proves, and why](ci.md).
+binary is built and smoke tested over HTTP, server mode runs against a real
+Valkey, the container image builds and behaves, the standard library is scanned
+for reachable vulnerabilities, and every internal documentation link is
+resolved. The Helm chart has its own workflow: lint, unit tests, schemas, its
+README, an install on kind and the example overlays. [What each job proves, and why](ci.md).
 
 ## Working on the code
 
